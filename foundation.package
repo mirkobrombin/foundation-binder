@@ -3,4 +3,5 @@ name binder
 version 0.1.0
 language 1
 source src
+target linux
 test_source tests
