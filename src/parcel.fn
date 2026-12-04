@@ -113,6 +113,36 @@ struct Parcel {
         self.length += 8
     }
 
+    fn Float(&self, value f32) void {
+        self.grow(4)
+        self.data.pokeF32(self.length, value)
+        self.length += 4
+    }
+
+    // Starts an AIDL parcelable: its size, counted from here, is written by
+    // EndStructure with the position this returns.
+    fn BeginStructure(&self) u64 {
+        const start = self.length
+        self.Word32(0)
+        start
+    }
+
+    fn EndStructure(&self, start u64) void {
+        self.data.poke32(start, narrow(self.length - start))
+    }
+
+    // Writes a file descriptor as an AIDL ParcelFileDescriptor; -1 writes
+    // a null one.
+    fn ParcelFileDescriptor(&self, descriptor i32) void {
+        if descriptor < 0 {
+            self.Word32(0)
+            return
+        }
+        self.Word32(1)
+        self.Word32(0)
+        self.FileDescriptor(descriptor)
+    }
+
     fn Bool(&self, value bool) void {
         self.Word32(1 if value else 0)
     }
@@ -345,6 +375,40 @@ struct Reader {
 
     fn Bool(&self) bool {
         self.Word32() != 0
+    }
+
+    fn Float(&self) f32 {
+        match self.take(4) {
+            Ok(at): self.area.peekF32(at)
+            Err(error): 0.0
+        }
+    }
+
+    // Reads the size that starts an AIDL parcelable and returns the
+    // position where it ends; fields a newer writer appended are skipped
+    // by seeking there once the known ones are read.
+    fn Structure(&self) u64 {
+        const start = self.position
+        const size = u64.From(self.Word32())
+        if size < 4 || start + size > self.size {
+            self.Failed = true
+            return self.size
+        }
+        start + size
+    }
+
+    // Reads a presence word, as nullable AIDL values start with.
+    fn Present(&self) bool {
+        self.Word32() != 0
+    }
+
+    // Reads an AIDL ParcelFileDescriptor; a null one reads as -1. The
+    // descriptor now belongs to this process.
+    fn ParcelFileDescriptor(&self) i32 {
+        if !self.Present() return -1
+        discard self.Word32()
+        const found = self.Object()
+        found.Descriptor
     }
 
     fn align(&self) void {

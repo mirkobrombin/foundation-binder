@@ -57,6 +57,22 @@ struct block {
         }
     }
 
+    fn pokeF32(self, offset u64, value f32) void {
+        const at = self.at(offset, 4)
+        // SAFETY: at checked the four bytes lie inside the block.
+        unsafe {
+            *pointerCast<*f32>(at) = value
+        }
+    }
+
+    fn peekF32(self, offset u64) f32 {
+        const at = self.at(offset, 4)
+        // SAFETY: at checked the four bytes lie inside the block.
+        unsafe {
+            return *pointerCast<*f32>(at)
+        }
+    }
+
     fn peek8(self, offset u64) u8 {
         const at = self.at(offset, 1)
         // SAFETY: at checked the byte lies inside the block.

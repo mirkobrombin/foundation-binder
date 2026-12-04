@@ -88,3 +88,33 @@ test "reading past the end fails without leaving the parcel" {
     expect(reader.Word64() == 0)
     expect(reader.Failed)
 }
+
+test "an AIDL parcelable carries its size and a reader skips the fields it does not know" {
+    var parcel = NewParcel()
+    const start = parcel.BeginStructure()
+    parcel.Word64(7)
+    parcel.Float(1.5)
+    parcel.Word32(99)
+    parcel.EndStructure(start)
+    parcel.Word32(5)
+    var reader = ReaderOf(parcel)
+    const end = reader.Structure()
+    expect(end == 20)
+    expect(reader.Word64() == 7)
+    expect(reader.Float() == 1.5)
+    reader.Seek(end)
+    expect(reader.Word32() == 5)
+    expect(!reader.Failed)
+}
+
+test "a parcel file descriptor is a presence word, a channel word and the descriptor" {
+    var parcel = NewParcel()
+    parcel.ParcelFileDescriptor(4)
+    parcel.ParcelFileDescriptor(-1)
+    expect(parcel.Length() == 36)
+    expect(parcel.count == 1)
+    var reader = ReaderOf(parcel)
+    expect(reader.ParcelFileDescriptor() == 4)
+    expect(reader.ParcelFileDescriptor() == -1)
+    expect(reader.Remaining() == 0)
+}

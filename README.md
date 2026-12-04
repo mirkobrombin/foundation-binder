@@ -7,8 +7,8 @@ Android's binder IPC for Foundation programs: open `/dev/binder`, register a ser
 | --- | --- |
 | Process | `OpenProcess`, `Process.Call`, `Process.Send`, `Process.Done`, `Process.Serve`, `Process.Keep`, `Process.Forget` |
 | Serving | `Service` (contract with `Transact`), `Incoming`, `Reply` |
-| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `Local`, `Remote`, `FileDescriptor`, `Success` |
-| Reading | `Reader.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `InterfaceToken`, `Object`, `Skip`, `Seek`, `Failed` |
+| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `BeginStructure`, `EndStructure`, `Local`, `Remote`, `FileDescriptor`, `ParcelFileDescriptor`, `Success` |
+| Reading | `Reader.Word32`, `Int32`, `Word64`, `Float`, `Bool`, `String16`, `InterfaceToken`, `Structure`, `Present`, `ParcelFileDescriptor`, `Object`, `Skip`, `Seek`, `Failed` |
 | Codes | `FirstCall`, `PingCall`, `InterfaceCall`, `VersionCall`, `HashCall`, `UnknownTransaction` |
 
 Parcels follow the kernel binder layout of Android 16 and later: the `SYST` header, UTF-16
