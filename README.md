@@ -5,15 +5,15 @@ Android's binder IPC for Foundation programs: open `/dev/binder`, register a ser
 
 | Area | API |
 | --- | --- |
-| Process | `OpenProcess`, `Process.Call`, `Process.Send`, `Process.Done`, `Process.Serve`, `Process.Keep`, `Process.Forget` |
+| Process | `OpenProcess`, `Process.Call`, `Process.Send`, `Process.Done`, `Process.Serve`, `Process.ServeFor`, `Process.Keep`, `Process.Forget` |
 | Serving | `Service` (contract with `Transact`), `Incoming`, `Reply` |
-| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `BeginStructure`, `EndStructure`, `Local`, `Remote`, `FileDescriptor`, `ParcelFileDescriptor`, `Success` |
-| Reading | `Reader.Word32`, `Int32`, `Word64`, `Float`, `Bool`, `String16`, `InterfaceToken`, `Structure`, `Present`, `ParcelFileDescriptor`, `Object`, `Skip`, `Seek`, `Failed` |
+| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `BeginStructure`, `EndStructure`, `Local`, `Remote`, `FileDescriptor`, `ParcelFileDescriptor`, `Parcelable`, `Append`, `Success`, `ServiceError` |
+| Reading | `Reader.Word32`, `Int32`, `Word64`, `Float`, `Bool`, `String16`, `InterfaceToken`, `Structure`, `Present`, `Parcelable`, `SkipParcelable`, `SkipParcelables`, `SkipWords`, `ParcelFileDescriptor`, `Object`, `Skip`, `Seek`, `Failed` |
 | Codes | `FirstCall`, `PingCall`, `InterfaceCall`, `VersionCall`, `HashCall`, `UnknownTransaction` |
 
 Parcels follow the kernel binder layout of Android 16 and later: the `SYST` header, UTF-16
 strings and binder objects marked with VINTF stability. Ping calls are answered by the package.
-`Serve` runs on one thread.
+`Serve` runs on one thread. `ServeFor` serves until a deadline, so a single thread can also send calls of its own between transactions. Descriptors a transaction brings are closed once it has been served; `Reader.ParcelFileDescriptor` returns a duplicate the caller owns.
 
 ## Use
 

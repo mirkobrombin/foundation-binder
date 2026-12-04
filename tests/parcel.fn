@@ -118,3 +118,55 @@ test "a parcel file descriptor is a presence word, a channel word and the descri
     expect(reader.ParcelFileDescriptor() == -1)
     expect(reader.Remaining() == 0)
 }
+
+test "a parcelable field starts with a presence word and arrays of them can be skipped" {
+    var parcel = NewParcel()
+    parcel.Word32(2)
+    const first = parcel.Parcelable()
+    parcel.Word64(1)
+    parcel.EndStructure(first)
+    const second = parcel.Parcelable()
+    parcel.Word32(3)
+    parcel.Float(0.5)
+    parcel.EndStructure(second)
+    parcel.Word32(0)
+    parcel.Int32(2)
+    parcel.Word32(7)
+    parcel.Word32(8)
+    parcel.Int32(-1)
+    parcel.Word32(9)
+    var reader = ReaderOf(parcel)
+    reader.SkipParcelables()
+    expect(!reader.Present())
+    reader.SkipWords()
+    reader.SkipWords()
+    expect(reader.Word32() == 9)
+    expect(!reader.Failed)
+    var again = ReaderOf(parcel)
+    expect(again.Int32() == 2)
+    match again.Parcelable() {
+        Ok(end): {
+            expect(again.Word64() == 1)
+            expect(again.Position() == end)
+        }
+        Err(error): {
+            panic("the parcelable is present")
+        }
+    }
+}
+
+test "an appended parcel keeps its binder objects at their new offsets" {
+    var first = NewParcel()
+    first.Word32(1)
+    var second = NewParcel()
+    second.Word32(2)
+    second.ParcelFileDescriptor(5)
+    first.Append(second)
+    expect(first.Length() == 40)
+    expect(first.count == 1)
+    expect(first.offsets.peek64(0) == 16)
+    var reader = ReaderOf(first)
+    expect(reader.Word32() == 1)
+    expect(reader.Word32() == 2)
+    expect(reader.ParcelFileDescriptor() == 5)
+}

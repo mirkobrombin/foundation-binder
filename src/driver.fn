@@ -140,7 +140,8 @@ fn control(descriptor i32, request u64, argument block) Result<void, i32> {
 }
 
 fn closeDescriptor(descriptor i32) void {
-    // SAFETY: the descriptor was opened here and is not used again.
+    if descriptor < 0 return
+    // SAFETY: close takes an integer; callers own the descriptor.
     unsafe {
         discard syscall("close", descriptor)
     }

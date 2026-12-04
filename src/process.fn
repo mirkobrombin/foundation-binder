@@ -109,11 +109,11 @@ fn PingCall() u32 {
 
 // AIDL codes that ask a stable interface for its version and hash.
 fn VersionCall() u32 {
-    16777214
+    16777215
 }
 
 fn HashCall() u32 {
-    16777213
+    16777214
 }
 
 // One call that arrived for a binder of this process.
@@ -150,6 +150,8 @@ enum waited {
 // incoming calls while waiting for replies.
 struct Process {
     driver own Driver
+    looping bool
+    poll block
 
     // Keeps a handle received in a call valid after its buffer is freed,
     // as a callback binder needs.
@@ -162,6 +164,14 @@ struct Process {
             return .Err(error)
         }
         .Ok
+    }
+
+    fn keepHeld(&self, data Reader) void {
+        var index usize = 0
+        while index < data.heldCount {
+            discard self.Keep(data.held[index])
+            index += 1
+        }
     }
 
     // Lets go of a handle kept with Keep.
@@ -222,8 +232,11 @@ struct Process {
         .Ok
     }
 
-    // Gives a reply buffer back to the driver.
+    // Gives a reply buffer back to the driver and closes the descriptors
+    // it brought.
     fn Done(&self, reply Reply) void {
+        self.keepHeld(reply.Data)
+        reply.Data.closeDescriptors()
         self.free(reply.buffer)
     }
 
@@ -236,9 +249,52 @@ struct Process {
         self.driver.put64(buffer)
     }
 
+    fn enterLooper(&self) void {
+        if self.looping return
+        self.driver.put32(commandEnterLooper())
+        self.looping = true
+    }
+
+    // Serves the calls that arrive within `milliseconds`, or waits for
+    // none when it is 0, so a loop can do timed work between them.
+    // Returns whether any arrived.
+    fn ServeFor(&self, &handler Service, milliseconds i32) Result<bool, i32> {
+        self.enterLooper()
+        self.driver.flush() else error {
+            return .Err(error)
+        }
+        if !self.readable(milliseconds) return .Ok(false)
+        const received = self.driver.swap(true) else error {
+            return .Err(error)
+        }
+        discard self.handle(received, &handler)
+        .Ok(true)
+    }
+
+    fn readable(&self, milliseconds i32) bool {
+        match u32.From(self.driver.descriptor) {
+            Ok(descriptor): self.poll.poke32(0, descriptor)
+            Err(error): {
+                return false
+            }
+        }
+        self.poll.poke32(4, 1)
+        var result isize = 0
+        // SAFETY: the poll block holds one struct pollfd.
+        unsafe {
+            result = syscall("poll", self.poll.base, 1, milliseconds)
+        }
+        result > 0 && (self.poll.peek16(6) & 1) != 0
+    }
+
+    // Returns the descriptor of the driver, to wait on with other events.
+    fn Descriptor(self) i32 {
+        self.driver.descriptor
+    }
+
     // Serves calls until the driver fails.
     fn Serve(&self, &handler Service) i32 {
-        self.driver.put32(commandEnterLooper())
+        self.enterLooper()
         while true {
             const received = self.driver.swap(true) else error {
                 return error
@@ -309,8 +365,11 @@ struct Process {
             start = start
             size = incoming.peek64(at + 32)
             position = 0
-            objects = incoming.peek64(at + 56)
+            objects = objectsAt(self.driver.mapped, incoming.peek64(at + 56))
             objectCount = incoming.peek64(at + 40) / 8
+            owned = true
+            held = [0, 0, 0, 0, 0, 0, 0, 0]
+            heldCount = 0
             Failed = false
         }
     }
@@ -343,6 +402,8 @@ struct Process {
         var data = self.readerAt(at)
         var reply = NewParcel()
         const answered = self.dispatch(call, &data, &reply, &handler)
+        self.keepHeld(data)
+        data.closeDescriptors()
         self.free(buffer)
         if call.OneWay {
             discard self.driver.flush()
@@ -357,6 +418,10 @@ struct Process {
         failure.Int32(UnknownTransaction())
         self.putTransaction(commandReply(), 0, 0, statusCode(), failure)
         discard self.driver.flush()
+    }
+
+    fn drop(&self) void {
+        freeBlock(self.poll)
     }
 
     fn dispatch(&self, call Incoming, &data Reader, &reply Parcel, &handler Service) bool {
@@ -383,6 +448,9 @@ fn emptyReply() Reply {
             position = 0
             objects = 0
             objectCount = 0
+            owned = false
+            held = [0, 0, 0, 0, 0, 0, 0, 0]
+            heldCount = 0
             Failed = true
         }
         Status = 0
@@ -412,5 +480,11 @@ fn OpenProcess(threads u32) Result<own Process, i32> {
     const driver = OpenDriver("/dev/binder", threads) else error {
         return .Err(error)
     }
-    .Ok(own Process { driver = driver })
+    .Ok(own Process { driver = driver looping = false poll = newBlock(8) })
+}
+
+fn objectsAt(mapped block, address u64) u64 {
+    const base = pointerAddress(mapped.base)
+    if address < base return 0
+    address - base
 }

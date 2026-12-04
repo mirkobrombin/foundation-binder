@@ -131,6 +131,14 @@ struct Parcel {
         self.data.poke32(start, narrow(self.length - start))
     }
 
+    // Starts a parcelable field, argument or array element as the NDK
+    // and C++ backends write them: a presence word, then the structure.
+    // End it with EndStructure.
+    fn Parcelable(&self) u64 {
+        self.Word32(1)
+        self.BeginStructure()
+    }
+
     // Writes a file descriptor as an AIDL ParcelFileDescriptor; -1 writes
     // a null one.
     fn ParcelFileDescriptor(&self, descriptor i32) void {
@@ -225,9 +233,40 @@ struct Parcel {
         self.length += objectSize()
     }
 
+    // Appends another parcel, its binder objects and descriptors included.
+    fn Append(&self, other Parcel) void {
+        self.pad()
+        const shift = self.length
+        self.grow(other.length)
+        self.data.copyFrom(self.length, other.data, 0, other.length)
+        self.length += other.length
+        var index u64 = 0
+        while index < other.count {
+            const offset = other.offsets.peek64(index * 8) + shift
+            if (self.count + 1) * 8 > self.offsets.size {
+                const larger = newBlock(self.offsets.size * 2)
+                larger.copyFrom(0, self.offsets, 0, self.count * 8)
+                freeBlock(self.offsets)
+                self.offsets = larger
+            }
+            self.offsets.poke64(self.count * 8, offset)
+            self.count += 1
+            index += 1
+        }
+    }
+
     // Writes the status that starts every AIDL reply: no exception.
     fn Success(&self) void {
         self.Word32(0)
+    }
+
+    // Writes the status of an AIDL reply that failed with a code of the
+    // interface, such as an UNSUPPORTED of a HAL.
+    fn ServiceError(&self, code i32) void {
+        self.Int32(-8)
+        self.String16("")
+        self.Word32(0)
+        self.Int32(code)
     }
 
     fn drop(&self) void {
@@ -325,6 +364,9 @@ struct Reader {
     position u64
     objects u64
     objectCount u64
+    owned bool
+    held [8]u32
+    heldCount usize
     Failed bool
 
     fn take(&self, size u64) Result<u64, i32> {
@@ -397,18 +439,79 @@ struct Reader {
         start + size
     }
 
+    // Reads a parcelable as the NDK and C++ backends write it and returns
+    // where it ends; a null one is an error.
+    fn Parcelable(&self) Result<u64, i32> {
+        if !self.Present() return .Err(0)
+        .Ok(self.Structure())
+    }
+
+    // Skips a parcelable, null or not.
+    fn SkipParcelable(&self) void {
+        match self.Parcelable() {
+            Ok(end): self.Seek(end)
+            Err(error): {}
+        }
+    }
+
+    // Skips an array of parcelables, null or not.
+    fn SkipParcelables(&self) void {
+        const count = self.Int32()
+        var index = 0
+        while index < count && !self.Failed {
+            self.SkipParcelable()
+            index += 1
+        }
+    }
+
+    // Skips an array of 32-bit values, such as ints, floats or enums.
+    fn SkipWords(&self) void {
+        const count = self.Int32()
+        match u64.From(count) {
+            Ok(words): self.Skip(words * 4)
+            Err(error): {}
+        }
+    }
+
     // Reads a presence word, as nullable AIDL values start with.
     fn Present(&self) bool {
         self.Word32() != 0
     }
 
     // Reads an AIDL ParcelFileDescriptor; a null one reads as -1. The
-    // descriptor now belongs to this process.
+    // descriptor belongs to the caller, who closes it: the ones a
+    // transaction brought are closed once it has been served.
     fn ParcelFileDescriptor(&self) i32 {
         if !self.Present() return -1
         discard self.Word32()
         const found = self.Object()
-        found.Descriptor
+        if !self.owned || found.Descriptor < 0 return found.Descriptor
+        duplicate(found.Descriptor)
+    }
+
+    // Asks to keep a binder handle this transaction brought once the
+    // transaction has been served; the kernel drops it otherwise. Release
+    // it later with Process.Forget. Returns false when too many handles
+    // were already kept from this transaction.
+    fn Keep(&self, handle u32) bool {
+        if self.heldCount >= 8 return false
+        self.held[self.heldCount] = handle
+        self.heldCount += 1
+        true
+    }
+
+    // Closes every descriptor the transaction brought.
+    fn closeDescriptors(self) void {
+        if !self.owned return
+        var index u64 = 0
+        while index < self.objectCount {
+            const offset = self.area.peek64(self.objects + index * 8)
+            index += 1
+            if offset + objectSize() > self.size continue
+            const at = self.start + offset
+            if self.area.peek32(at) != typeDescriptor() continue
+            closeDescriptor(descriptorOf(self.area.peek64(at + 8)))
+        }
     }
 
     fn align(&self) void {
@@ -552,6 +655,22 @@ fn ReaderOf(parcel Parcel) Reader {
         position = 0
         objects = 0
         objectCount = parcel.count
+        owned = false
+        held = [0, 0, 0, 0, 0, 0, 0, 0]
+        heldCount = 0
         Failed = false
+    }
+}
+
+fn duplicate(descriptor i32) i32 {
+    var result isize = 0
+    // SAFETY: fcntl takes integers only.
+    unsafe {
+        result = syscall("fcntl", descriptor, 1030, 3)
+    }
+    if result < 0 return -1
+    match i32.From(result) {
+        Ok(copy): copy
+        Err(error): -1
     }
 }
