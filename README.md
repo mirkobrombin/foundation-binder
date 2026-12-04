@@ -9,6 +9,7 @@ Android's binder IPC for Foundation programs: open `/dev/binder`, register a ser
 | Serving | `Service` (contract with `Transact`), `Incoming`, `Reply` |
 | Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `BeginStructure`, `EndStructure`, `Local`, `Remote`, `NullBinder`, `FileDescriptor`, `ParcelFileDescriptor`, `Parcelable`, `Append`, `Success`, `ServiceError` |
 | Reading | `Reader.Word32`, `Int32`, `Word64`, `Float`, `Bool`, `String16`, `InterfaceToken`, `Structure`, `Present`, `Parcelable`, `SkipParcelable`, `SkipParcelables`, `SkipWords`, `ParcelFileDescriptor`, `Object`, `Skip`, `Seek`, `Failed` |
+| Java bundles | `Parcel.BeginBundle`, `EndBundle`, `NullBundle`, `BeginParcelableValue`, `EndValue` |
 | Shell commands | `ShellCommandParcel`, `ShellCommandCall` |
 | Codes | `FirstCall`, `PingCall`, `InterfaceCall`, `VersionCall`, `HashCall`, `UnknownTransaction` |
 

@@ -35,6 +35,14 @@ fn strictModeGather() u32 {
     1073741824
 }
 
+fn bundleMagic() u32 {
+    packChars(76, 68, 78, 66)
+}
+
+fn parcelableValue() u32 {
+    4
+}
+
 fn vintfStability() u32 {
     63
 }
@@ -129,6 +137,41 @@ struct Parcel {
 
     fn EndStructure(&self, start u64) void {
         self.data.poke32(start, narrow(self.length - start))
+    }
+
+    // Starts a Java Bundle of `entries` entries. Its length is written by
+    // EndBundle with the position this returns.
+    fn BeginBundle(&self, entries u32) u64 {
+        const start = self.length
+        self.Word32(0)
+        self.Word32(bundleMagic())
+        self.Word32(entries)
+        start
+    }
+
+    fn EndBundle(&self, start u64) void {
+        self.data.poke32(start, narrow(self.length - start - 8))
+    }
+
+    // Writes a Bundle that is null.
+    fn NullBundle(&self) void {
+        self.Int32(-1)
+    }
+
+    // Starts a Bundle entry named `key` holding a parcelable of the Java
+    // class `className`; write its fields, then call EndValue with the
+    // position this returns.
+    fn BeginParcelableValue(&self, key String, className String) u64 {
+        self.String16(key)
+        self.Word32(parcelableValue())
+        const start = self.length
+        self.Word32(0)
+        self.String16(className)
+        start
+    }
+
+    fn EndValue(&self, start u64) void {
+        self.data.poke32(start, narrow(self.length - start - 4))
     }
 
     // Starts a parcelable field, argument or array element as the NDK

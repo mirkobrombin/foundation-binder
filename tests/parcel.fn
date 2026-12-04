@@ -196,3 +196,25 @@ test "a shell command call carries three descriptors, its words and two null bin
     expect(reader.Remaining() == 0)
     expect(ShellCommandCall() == 1598246212)
 }
+
+test "a bundle carries its length after the magic and each parcelable value its own length" {
+    var parcel = NewParcel()
+    const bundle = parcel.BeginBundle(1)
+    const value = parcel.BeginParcelableValue("k", "a.B")
+    parcel.Int32(9)
+    parcel.EndValue(value)
+    parcel.EndBundle(bundle)
+    parcel.NullBundle()
+    var reader = ReaderOf(parcel)
+    const length = reader.Word32()
+    expect(reader.Word32() == 1279544898)
+    expect(u64.From(length) == parcel.Length() - 12)
+    expect(reader.Word32() == 1)
+    expect(reader.String16() == "k")
+    expect(reader.Word32() == 4)
+    expect(reader.Word32() == 16)
+    expect(reader.String16() == "a.B")
+    expect(reader.Int32() == 9)
+    expect(reader.Int32() == -1)
+    expect(reader.Remaining() == 0)
+}
