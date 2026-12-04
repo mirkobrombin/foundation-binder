@@ -1,7 +1,8 @@
 format foundation.package/v1
 name binder
-version 0.1.0
+version 0.1.1
 language 1
 source src
 target linux
 test_source tests
+dependency linux ^0.2.2 registry foundation

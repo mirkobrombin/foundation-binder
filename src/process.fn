@@ -1,5 +1,7 @@
 package binder
 
+import linux
+
 fn commandTransaction() u32 {
     narrow(ioc(1, 99, 0, 64))
 }
@@ -484,7 +486,12 @@ fn signedOf(word u32) i32 {
 }
 
 // Opens /dev/binder for this process.
+//
+// It also ignores signal 35, which Android's debuggerd sends to ask a
+// process for its stacks: without bionic's handler for it, the process
+// would end and take its clients down with it.
 fn OpenProcess(threads u32) Result<own Process, i32> {
+    discard linux.IgnoreSignal(35)
     const driver = OpenDriver("/dev/binder", threads) else error {
         return .Err(error)
     }

@@ -61,7 +61,9 @@ fn register() i32 {
 ```
 
 Code 5 is `addService` in the `IServiceManager` of Android 16 and 17. Build the program with
-`--static` to run it from an Android init script.
+`--static` to run it from an Android init script. `OpenProcess` makes the process ignore signal
+35, which debuggerd sends to collect stacks: a static program has no bionic handler for it and
+would otherwise end.
 
 ## License
 
