@@ -7,8 +7,9 @@ Android's binder IPC for Foundation programs: open `/dev/binder`, register a ser
 | --- | --- |
 | Process | `OpenProcess`, `Process.Call`, `Process.Send`, `Process.Done`, `Process.Serve`, `Process.ServeFor`, `Process.Keep`, `Process.Forget` |
 | Serving | `Service` (contract with `Transact`), `Incoming`, `Reply` |
-| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `BeginStructure`, `EndStructure`, `Local`, `Remote`, `FileDescriptor`, `ParcelFileDescriptor`, `Parcelable`, `Append`, `Success`, `ServiceError` |
+| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `BeginStructure`, `EndStructure`, `Local`, `Remote`, `NullBinder`, `FileDescriptor`, `ParcelFileDescriptor`, `Parcelable`, `Append`, `Success`, `ServiceError` |
 | Reading | `Reader.Word32`, `Int32`, `Word64`, `Float`, `Bool`, `String16`, `InterfaceToken`, `Structure`, `Present`, `Parcelable`, `SkipParcelable`, `SkipParcelables`, `SkipWords`, `ParcelFileDescriptor`, `Object`, `Skip`, `Seek`, `Failed` |
+| Shell commands | `ShellCommandParcel`, `ShellCommandCall` |
 | Codes | `FirstCall`, `PingCall`, `InterfaceCall`, `VersionCall`, `HashCall`, `UnknownTransaction` |
 
 Parcels follow the kernel binder layout of Android 16 and later: the `SYST` header, UTF-16
@@ -18,7 +19,7 @@ strings and binder objects marked with VINTF stability. Ping calls are answered 
 ## Use
 
 ```
-dependency binder ^0.1.0 registry foundation
+dependency binder ^0.1.2 registry foundation
 ```
 
 ```foundation

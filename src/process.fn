@@ -109,6 +109,11 @@ fn PingCall() u32 {
     packChars(95, 80, 78, 71)
 }
 
+// The code that runs a command line in a service, as `cmd` does.
+fn ShellCommandCall() u32 {
+    packChars(95, 67, 77, 68)
+}
+
 // AIDL codes that ask a stable interface for its version and hash.
 fn VersionCall() u32 {
     16777215

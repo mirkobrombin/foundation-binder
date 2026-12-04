@@ -170,3 +170,29 @@ test "an appended parcel keeps its binder objects at their new offsets" {
     expect(reader.Word32() == 2)
     expect(reader.ParcelFileDescriptor() == 5)
 }
+
+test "a null binder is a flat binder object with no address, then its stability" {
+    var parcel = NewParcel()
+    parcel.NullBinder()
+    expect(parcel.Length() == 28)
+    var reader = ReaderOf(parcel)
+    expect(reader.Word32() == 1935813253)
+    expect(reader.Word32() == 0)
+    expect(reader.Word64() == 0)
+    expect(reader.Word64() == 0)
+    expect(reader.Word32() == 0)
+}
+
+test "a shell command call carries three descriptors, its words and two null binders" {
+    const parcel = ShellCommandParcel(0, 1, 2, ["settings", "put", "global"])
+    var reader = ReaderOf(parcel)
+    reader.Skip(72)
+    expect(reader.Int32() == 3)
+    expect(reader.String16() == "settings")
+    expect(reader.String16() == "put")
+    expect(reader.String16() == "global")
+    reader.Skip(52)
+    expect(reader.Word32() == 0)
+    expect(reader.Remaining() == 0)
+    expect(ShellCommandCall() == 1598246212)
+}

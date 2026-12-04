@@ -218,6 +218,18 @@ struct Parcel {
         self.Word32(vintfStability())
     }
 
+    // Writes a null binder, which takes no slot among the objects.
+    fn NullBinder(&self) void {
+        self.pad()
+        self.grow(objectSize())
+        self.data.poke32(self.length, typeBinder())
+        self.data.poke32(self.length + 4, 0)
+        self.data.poke64(self.length + 8, 0)
+        self.data.poke64(self.length + 16, 0)
+        self.length += objectSize()
+        self.Word32(0)
+    }
+
     // Writes a file descriptor the receiver gets a copy of.
     fn FileDescriptor(&self, descriptor i32) void {
         self.pad()
@@ -672,5 +684,31 @@ fn duplicate(descriptor i32) i32 {
     match i32.From(result) {
         Ok(copy): copy
         Err(error): -1
+    }
+}
+
+// Builds the arguments of a shell command call: the descriptors the
+// command reads from and writes to, its words, and no callback or result
+// receiver.
+fn ShellCommandParcel(input i32, output i32, error i32, words [String]) own Parcel {
+    var parcel = NewParcel()
+    parcel.FileDescriptor(input)
+    parcel.FileDescriptor(output)
+    parcel.FileDescriptor(error)
+    parcel.Int32(i32Count(len(words)))
+    var index usize = 0
+    while index < len(words) {
+        parcel.String16(words[index])
+        index += 1
+    }
+    parcel.NullBinder()
+    parcel.NullBinder()
+    parcel
+}
+
+fn i32Count(count usize) i32 {
+    match i32.From(count) {
+        Ok(found): found
+        Err(error): 0
     }
 }
