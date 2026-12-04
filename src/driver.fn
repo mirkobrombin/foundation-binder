@@ -1,0 +1,196 @@
+package binder
+
+fn ioc(direction u64, kind u64, number u64, size u64) u64 {
+    (direction << 30) | (size << 16) | (kind << 8) | number
+}
+
+fn writeRead() u64 {
+    ioc(3, 98, 1, 48)
+}
+
+fn setMaxThreads() u64 {
+    ioc(1, 98, 5, 4)
+}
+
+fn driverVersion() u64 {
+    ioc(3, 98, 9, 4)
+}
+
+fn protocolVersion() u32 {
+    8
+}
+
+fn mappedSize() u64 {
+    1048576 - 8192
+}
+
+fn commandRoom() u64 {
+    65536
+}
+
+// An open binder device: the descriptor, the read-only area where the
+// driver puts what other processes send, and the buffers of one
+// BINDER_WRITE_READ exchange.
+struct Driver {
+    descriptor i32
+    mapped block
+    commands block
+    pending u64
+    incoming block
+    exchange block
+
+    // Queues a 32-bit command or argument for the next exchange.
+    fn put32(&self, value u32) void {
+        self.commands.poke32(self.pending, value)
+        self.pending += 4
+    }
+
+    fn put64(&self, value u64) void {
+        self.commands.poke64(self.pending, value)
+        self.pending += 8
+    }
+
+    fn room(self, size u64) bool {
+        self.pending + size <= self.commands.size
+    }
+
+    // Sends the queued commands and waits for at least one return when
+    // `wait` is set; returns how many bytes of returns arrived.
+    fn swap(&self, wait bool) Result<u64, i32> {
+        self.exchange.poke64(0, self.pending)
+        self.exchange.poke64(8, 0)
+        self.exchange.poke64(16, pointerAddress(self.commands.base))
+        var reading u64 = 0
+        if wait {
+            reading = self.incoming.size
+        }
+        self.exchange.poke64(24, reading)
+        self.exchange.poke64(32, 0)
+        self.exchange.poke64(40, pointerAddress(self.incoming.base))
+        while true {
+            var result isize = 0
+            // SAFETY: the exchange block holds a live struct binder_write_read.
+            unsafe {
+                result = syscall("ioctl", self.descriptor, writeRead(), self.exchange.base)
+            }
+            if result >= 0 {
+                break
+            }
+            const code = errnoOf(result)
+            if code != 4 return .Err(code)
+        }
+        const consumed = self.exchange.peek64(8)
+        if consumed < self.pending {
+            const left = self.pending - consumed
+            self.commands.copyFrom(0, self.commands, consumed, left)
+            self.pending = left
+            return .Ok(self.exchange.peek64(32))
+        }
+        self.pending = 0
+        .Ok(self.exchange.peek64(32))
+    }
+
+    // Sends the queued commands without waiting for anything back.
+    fn flush(&self) Result<void, i32> {
+        const received = self.swap(false) else error {
+            return .Err(error)
+        }
+        discard received
+        .Ok
+    }
+
+    fn drop(&self) void {
+        const descriptor = replace self.descriptor with -1
+        if descriptor < 0 return
+        // SAFETY: the mapping and descriptor were made by OpenDriver and are released once.
+        unsafe {
+            discard syscall("munmap", self.mapped.base, self.mapped.size)
+            discard syscall("close", descriptor)
+        }
+        freeBlock(self.commands)
+        freeBlock(self.incoming)
+        freeBlock(self.exchange)
+    }
+}
+
+fn openDescriptor(path String) Result<i32, i32> {
+    const name = newBlock(u64.From(len(path)) + 1)
+    name.pokeText(0, path)
+    var result isize = 0
+    // SAFETY: the name block holds the path and its terminating zero.
+    unsafe {
+        result = syscall("openat", -100, name.base, 524290, 0)
+    }
+    freeBlock(name)
+    if result < 0 return .Err(errnoOf(result))
+    match i32.From(result) {
+        Ok(descriptor): .Ok(descriptor)
+        Err(error): .Err(24)
+    }
+}
+
+fn control(descriptor i32, request u64, argument block) Result<void, i32> {
+    var result isize = 0
+    // SAFETY: the argument block is as large as the request expects.
+    unsafe {
+        result = syscall("ioctl", descriptor, request, argument.base)
+    }
+    if result < 0 return .Err(errnoOf(result))
+    .Ok
+}
+
+fn closeDescriptor(descriptor i32) void {
+    // SAFETY: the descriptor was opened here and is not used again.
+    unsafe {
+        discard syscall("close", descriptor)
+    }
+}
+
+fn mapReceived(descriptor i32) Result<block, i32> {
+    var address isize = 0
+    // SAFETY: mmap takes integers only; the result is checked before use.
+    unsafe {
+        address = syscall("mmap", 0, mappedSize(), 1, 16386, descriptor, 0)
+    }
+    if address < 0 && address >= -4095 return .Err(errnoOf(address))
+    .Ok(block { base = addressPointer(address) size = mappedSize() })
+}
+
+// Opens a binder device such as /dev/binder, checks that the driver speaks
+// protocol 8 and maps the area that receives transactions. `threads` is how
+// many extra looper threads the driver may ask for.
+fn OpenDriver(path String, threads u32) Result<own Driver, i32> {
+    const descriptor = openDescriptor(path) else error {
+        return .Err(error)
+    }
+    const argument = newBlock(8)
+    control(descriptor, driverVersion(), argument) else error {
+        freeBlock(argument)
+        closeDescriptor(descriptor)
+        return .Err(error)
+    }
+    if argument.peek32(0) != protocolVersion() {
+        freeBlock(argument)
+        closeDescriptor(descriptor)
+        return .Err(71)
+    }
+    argument.poke32(0, threads)
+    control(descriptor, setMaxThreads(), argument) else error {
+        freeBlock(argument)
+        closeDescriptor(descriptor)
+        return .Err(error)
+    }
+    freeBlock(argument)
+    const mapped = mapReceived(descriptor) else error {
+        closeDescriptor(descriptor)
+        return .Err(error)
+    }
+    .Ok(own Driver {
+        descriptor = descriptor
+        mapped = mapped
+        commands = newBlock(commandRoom())
+        pending = 0
+        incoming = newBlock(commandRoom())
+        exchange = newBlock(48)
+    })
+}

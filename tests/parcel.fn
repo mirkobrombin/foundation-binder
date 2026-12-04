@@ -1,0 +1,90 @@
+package binder
+
+test "a parcel reads back integers, booleans and strings in the order written" {
+    var parcel = NewParcel()
+    parcel.Int32(-74)
+    parcel.Word64(1311768467463790320)
+    parcel.Bool(true)
+    parcel.String16("composer · città 𝄞")
+    parcel.NullString16()
+    parcel.Word32(7)
+    var reader = ReaderOf(parcel)
+    expect(reader.Int32() == -74)
+    expect(reader.Word64() == 1311768467463790320)
+    expect(reader.Bool())
+    expect(reader.String16() == "composer · città 𝄞")
+    expect(reader.String16() == "")
+    expect(reader.Word32() == 7)
+    expect(!reader.Failed)
+    expect(reader.Remaining() == 0)
+}
+
+test "a UTF-16 string carries its length in code units, a zero and padding to four bytes" {
+    var parcel = NewParcel()
+    parcel.String16("abc")
+    expect(parcel.Length() == 12)
+    var reader = ReaderOf(parcel)
+    expect(reader.Word32() == 3)
+    var surrogate = NewParcel()
+    surrogate.String16("𝄞")
+    expect(surrogate.Length() == 12)
+    var units = ReaderOf(surrogate)
+    expect(units.Word32() == 2)
+    expect(units.Word32() == 3709786164)
+}
+
+test "an interface token starts with the strict mode word, no work source and the system header" {
+    var parcel = NewParcel()
+    parcel.InterfaceToken("android.os.IServiceManager")
+    var reader = ReaderOf(parcel)
+    expect(reader.InterfaceToken("android.os.IServiceManager"))
+    var other = ReaderOf(parcel)
+    expect(!other.InterfaceToken("android.os.IOther"))
+    var raw = ReaderOf(parcel)
+    expect(raw.Word32() == 1073741824)
+    expect(raw.Word32() == 4294967295)
+    expect(raw.Word32() == 1398362964)
+}
+
+test "binder objects are recorded at their offsets and read back with their stability" {
+    var parcel = NewParcel()
+    parcel.Word32(1)
+    parcel.Local(4096)
+    parcel.Remote(3)
+    parcel.FileDescriptor(9)
+    expect(parcel.count == 3)
+    expect(parcel.offsets.peek64(0) == 4)
+    expect(parcel.offsets.peek64(8) == 32)
+    expect(parcel.offsets.peek64(16) == 60)
+    var reader = ReaderOf(parcel)
+    expect(reader.Word32() == 1)
+    const local = reader.Object()
+    expect(local.Cookie == 4096)
+    match local.Kind {
+        Local: {}
+        Remote: {
+            panic("local read as remote")
+        }
+        Descriptor: {
+            panic("local read as descriptor")
+        }
+        Unknown: {
+            panic("local not recognised")
+        }
+    }
+    const remote = reader.Object()
+    expect(remote.Handle == 3)
+    const descriptor = reader.Object()
+    expect(descriptor.Descriptor == 9)
+    expect(!reader.Failed)
+    expect(reader.Remaining() == 0)
+}
+
+test "reading past the end fails without leaving the parcel" {
+    var parcel = NewParcel()
+    parcel.Word32(5)
+    var reader = ReaderOf(parcel)
+    expect(reader.Word32() == 5)
+    expect(reader.Word64() == 0)
+    expect(reader.Failed)
+}

@@ -1,0 +1,62 @@
+# binder
+
+Android's binder IPC for Foundation programs: open `/dev/binder`, register a service with
+`servicemanager`, call other services and answer the calls that arrive. No libbinder, no C.
+
+| Area | API |
+| --- | --- |
+| Process | `OpenProcess`, `Process.Call`, `Process.Send`, `Process.Done`, `Process.Serve`, `Process.Keep`, `Process.Forget` |
+| Serving | `Service` (contract with `Transact`), `Incoming`, `Reply` |
+| Parcels | `NewParcel`; `Parcel.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `NullString16`, `InterfaceToken`, `Local`, `Remote`, `FileDescriptor`, `Success` |
+| Reading | `Reader.Word32`, `Int32`, `Word64`, `Bool`, `String16`, `InterfaceToken`, `Object`, `Skip`, `Seek`, `Failed` |
+| Codes | `FirstCall`, `PingCall`, `InterfaceCall`, `VersionCall`, `HashCall`, `UnknownTransaction` |
+
+Parcels follow the kernel binder layout of Android 16 and later: the `SYST` header, UTF-16
+strings and binder objects marked with VINTF stability. Ping calls are answered by the package.
+`Serve` runs on one thread.
+
+## Use
+
+```
+dependency binder ^0.1.0 registry foundation
+```
+
+```foundation
+import binder
+
+struct Hello implements binder.Service {
+    fn Transact(&self, call binder.Incoming, &data binder.Reader, &reply binder.Parcel) bool {
+        if call.Code == binder.InterfaceCall() {
+            reply.String16("example.IHello")
+            return true
+        }
+        false
+    }
+}
+
+fn register() i32 {
+    const opened = binder.OpenProcess(0) else error {
+        return 1
+    }
+    var process = opened
+    var hello = Hello {}
+    var parcel = binder.NewParcel()
+    parcel.InterfaceToken("android.os.IServiceManager")
+    parcel.String16("example.IHello/default")
+    parcel.Local(1)
+    parcel.Bool(false)
+    parcel.Int32(8)
+    const reply = process.Call(0, 5, parcel, &hello) else error {
+        return 2
+    }
+    process.Done(reply)
+    process.Serve(&hello)
+}
+```
+
+Code 5 is `addService` in the `IServiceManager` of Android 16 and 17. Build the program with
+`--static` to run it from an Android init script.
+
+## License
+
+MIT or Apache 2.0, at your option.

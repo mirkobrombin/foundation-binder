@@ -1,0 +1,416 @@
+package binder
+
+fn commandTransaction() u32 {
+    narrow(ioc(1, 99, 0, 64))
+}
+
+fn commandReply() u32 {
+    narrow(ioc(1, 99, 1, 64))
+}
+
+fn commandFreeBuffer() u32 {
+    narrow(ioc(1, 99, 3, 8))
+}
+
+fn commandIncrefs() u32 {
+    narrow(ioc(1, 99, 4, 4))
+}
+
+fn commandAcquire() u32 {
+    narrow(ioc(1, 99, 5, 4))
+}
+
+fn commandRelease() u32 {
+    narrow(ioc(1, 99, 6, 4))
+}
+
+fn commandDecrefs() u32 {
+    narrow(ioc(1, 99, 7, 4))
+}
+
+fn commandIncrefsDone() u32 {
+    narrow(ioc(1, 99, 8, 16))
+}
+
+fn commandAcquireDone() u32 {
+    narrow(ioc(1, 99, 9, 16))
+}
+
+fn commandEnterLooper() u32 {
+    narrow(ioc(0, 99, 12, 0))
+}
+
+fn returnError() u32 {
+    narrow(ioc(2, 114, 0, 4))
+}
+
+fn returnTransactionSecure() u32 {
+    narrow(ioc(2, 114, 2, 72))
+}
+
+fn returnTransaction() u32 {
+    narrow(ioc(2, 114, 2, 64))
+}
+
+fn returnReply() u32 {
+    narrow(ioc(2, 114, 3, 64))
+}
+
+fn returnDeadReply() u32 {
+    narrow(ioc(0, 114, 5, 0))
+}
+
+fn returnIncrefs() u32 {
+    narrow(ioc(2, 114, 7, 16))
+}
+
+fn returnAcquire() u32 {
+    narrow(ioc(2, 114, 8, 16))
+}
+
+fn returnFailedReply() u32 {
+    narrow(ioc(0, 114, 17, 0))
+}
+
+fn returnFrozenReply() u32 {
+    narrow(ioc(0, 114, 18, 0))
+}
+
+fn oneWay() u32 {
+    1
+}
+
+fn statusCode() u32 {
+    8
+}
+
+fn acceptDescriptors() u32 {
+    16
+}
+
+// The status a service answers when it does not know a call.
+fn UnknownTransaction() i32 {
+    -74
+}
+
+// The first code AIDL gives to the methods of an interface.
+fn FirstCall() u32 {
+    1
+}
+
+// Codes every binder answers, whatever its interface.
+fn InterfaceCall() u32 {
+    packChars(95, 78, 84, 70)
+}
+
+fn PingCall() u32 {
+    packChars(95, 80, 78, 71)
+}
+
+// AIDL codes that ask a stable interface for its version and hash.
+fn VersionCall() u32 {
+    16777214
+}
+
+fn HashCall() u32 {
+    16777213
+}
+
+// One call that arrived for a binder of this process.
+struct Incoming {
+    Cookie u64
+    Code u32
+    OneWay bool
+    SenderPid i32
+    SenderUid u32
+}
+
+// Answers the calls that arrive for the binders of this process. A
+// service writes the reply after the status and returns true, or returns
+// false to answer with an error status.
+contract Service {
+    fn Transact(&self, call Incoming, &data Reader, &reply Parcel) bool
+}
+
+// A reply received for a call this process made. Release it with
+// Process.Done once read.
+struct Reply {
+    Data Reader
+    Status i32
+    buffer u64
+}
+
+enum waited {
+    Nothing
+    Answer
+    Dead
+}
+
+// This process as a binder peer: one open driver and the loop that serves
+// incoming calls while waiting for replies.
+struct Process {
+    driver own Driver
+
+    // Keeps a handle received in a call valid after its buffer is freed,
+    // as a callback binder needs.
+    fn Keep(&self, handle u32) Result<void, i32> {
+        self.driver.put32(commandIncrefs())
+        self.driver.put32(handle)
+        self.driver.put32(commandAcquire())
+        self.driver.put32(handle)
+        self.driver.flush() else error {
+            return .Err(error)
+        }
+        .Ok
+    }
+
+    // Lets go of a handle kept with Keep.
+    fn Forget(&self, handle u32) Result<void, i32> {
+        self.driver.put32(commandRelease())
+        self.driver.put32(handle)
+        self.driver.put32(commandDecrefs())
+        self.driver.put32(handle)
+        self.driver.flush() else error {
+            return .Err(error)
+        }
+        .Ok
+    }
+
+    fn putTransaction(&self, command u32, handle u32, code u32, flags u32, parcel Parcel) void {
+        self.driver.put32(command)
+        self.driver.put64(u64.From(handle))
+        self.driver.put64(0)
+        self.driver.put32(code)
+        self.driver.put32(flags)
+        self.driver.put32(0)
+        self.driver.put32(0)
+        self.driver.put64(parcel.length)
+        self.driver.put64(parcel.count * 8)
+        self.driver.put64(pointerAddress(parcel.data.base))
+        self.driver.put64(pointerAddress(parcel.offsets.base))
+    }
+
+    // Calls `code` on the binder behind `handle` and waits for the reply,
+    // serving calls that arrive meanwhile with `service`.
+    fn Call(&self, handle u32, code u32, parcel Parcel, &handler Service) Result<Reply, i32> {
+        self.putTransaction(commandTransaction(), handle, code, acceptDescriptors(), parcel)
+        while true {
+            const received = self.driver.swap(true) else error {
+                return .Err(error)
+            }
+            const outcome = self.handle(received, &handler)
+            match outcome.kind {
+                Answer: {
+                    return .Ok(outcome.reply)
+                }
+                Dead: {
+                    return .Err(32)
+                }
+                Nothing: {}
+            }
+        }
+        .Err(5)
+    }
+
+    // Sends `code` to `handle` without waiting for an answer.
+    fn Send(&self, handle u32, code u32, parcel Parcel) Result<void, i32> {
+        const flags = oneWay() | acceptDescriptors()
+        self.putTransaction(commandTransaction(), handle, code, flags, parcel)
+        self.driver.flush() else error {
+            return .Err(error)
+        }
+        .Ok
+    }
+
+    // Gives a reply buffer back to the driver.
+    fn Done(&self, reply Reply) void {
+        self.free(reply.buffer)
+    }
+
+    fn free(&self, buffer u64) void {
+        if buffer == 0 return
+        if !self.driver.room(12) {
+            discard self.driver.flush()
+        }
+        self.driver.put32(commandFreeBuffer())
+        self.driver.put64(buffer)
+    }
+
+    // Serves calls until the driver fails.
+    fn Serve(&self, &handler Service) i32 {
+        self.driver.put32(commandEnterLooper())
+        while true {
+            const received = self.driver.swap(true) else error {
+                return error
+            }
+            discard self.handle(received, &handler)
+        }
+        0
+    }
+
+    fn handle(&self, received u64, &handler Service) handled {
+        var at u64 = 0
+        var outcome = handled { kind = .Nothing reply = emptyReply() }
+        while at + 4 <= received {
+            const command = self.driver.incoming.peek32(at)
+            at += 4
+            const size = u64.From((command >> 16) & 16383)
+            const step = self.one(command, at, &handler)
+            match step.kind {
+                Nothing: {}
+                Answer: {
+                    outcome = step
+                }
+                Dead: {
+                    outcome = step
+                }
+            }
+            at += size
+        }
+        outcome
+    }
+
+    fn one(&self, command u32, at u64, &handler Service) handled {
+        const nothing = handled { kind = .Nothing reply = emptyReply() }
+        if command == returnTransaction() || command == returnTransactionSecure() {
+            self.serveOne(at, &handler)
+            return nothing
+        }
+        if command == returnReply() return self.replyAt(at)
+        if isFailure(command) {
+            return handled { kind = .Dead reply = emptyReply() }
+        }
+        if command == returnIncrefs() {
+            self.acknowledge(commandIncrefsDone(), at)
+            return nothing
+        }
+        if command == returnAcquire() {
+            self.acknowledge(commandAcquireDone(), at)
+        }
+        nothing
+    }
+
+    fn acknowledge(&self, command u32, at u64) void {
+        self.driver.put32(command)
+        self.driver.put64(self.driver.incoming.peek64(at))
+        self.driver.put64(self.driver.incoming.peek64(at + 8))
+    }
+
+    fn readerAt(self, at u64) Reader {
+        const incoming = self.driver.incoming
+        const buffer = incoming.peek64(at + 48)
+        const base = pointerAddress(self.driver.mapped.base)
+        var start u64 = 0
+        if buffer >= base {
+            start = buffer - base
+        }
+        Reader {
+            area = self.driver.mapped
+            start = start
+            size = incoming.peek64(at + 32)
+            position = 0
+            objects = incoming.peek64(at + 56)
+            objectCount = incoming.peek64(at + 40) / 8
+            Failed = false
+        }
+    }
+
+    fn replyAt(&self, at u64) handled {
+        const incoming = self.driver.incoming
+        const flags = incoming.peek32(at + 20)
+        var reader = self.readerAt(at)
+        var status i32 = 0
+        if (flags & statusCode()) != 0 {
+            status = reader.Int32()
+        }
+        handled {
+            kind = .Answer
+            reply = Reply { Data = reader Status = status buffer = incoming.peek64(at + 48) }
+        }
+    }
+
+    fn serveOne(&self, at u64, &handler Service) void {
+        const incoming = self.driver.incoming
+        const flags = incoming.peek32(at + 20)
+        const buffer = incoming.peek64(at + 48)
+        const call = Incoming {
+            Cookie = incoming.peek64(at + 8)
+            Code = incoming.peek32(at + 16)
+            OneWay = (flags & oneWay()) != 0
+            SenderPid = signedOf(incoming.peek32(at + 24))
+            SenderUid = incoming.peek32(at + 28)
+        }
+        var data = self.readerAt(at)
+        var reply = NewParcel()
+        const answered = self.dispatch(call, &data, &reply, &handler)
+        self.free(buffer)
+        if call.OneWay {
+            discard self.driver.flush()
+            return
+        }
+        if answered {
+            self.putTransaction(commandReply(), 0, 0, 0, reply)
+            discard self.driver.flush()
+            return
+        }
+        var failure = NewParcel()
+        failure.Int32(UnknownTransaction())
+        self.putTransaction(commandReply(), 0, 0, statusCode(), failure)
+        discard self.driver.flush()
+    }
+
+    fn dispatch(&self, call Incoming, &data Reader, &reply Parcel, &handler Service) bool {
+        if call.Code == PingCall() return true
+        handler.Transact(call, &data, &reply)
+    }
+}
+
+fn isFailure(command u32) bool {
+    command == returnDeadReply() || command == returnFailedReply() || command == returnFrozenReply()
+}
+
+struct handled {
+    kind waited
+    reply Reply
+}
+
+fn emptyReply() Reply {
+    Reply {
+        Data = Reader {
+            area = emptyBlock()
+            start = 0
+            size = 0
+            position = 0
+            objects = 0
+            objectCount = 0
+            Failed = true
+        }
+        Status = 0
+        buffer = 0
+    }
+}
+
+fn signedOf(word u32) i32 {
+    if word < 2147483648 {
+        match i32.From(word) {
+            Ok(value): {
+                return value
+            }
+            Err(error): {
+                return 0
+            }
+        }
+    }
+    match i32.From(i64.From(word) - 4294967296) {
+        Ok(value): value
+        Err(error): 0
+    }
+}
+
+// Opens /dev/binder for this process.
+fn OpenProcess(threads u32) Result<own Process, i32> {
+    const driver = OpenDriver("/dev/binder", threads) else error {
+        return .Err(error)
+    }
+    .Ok(own Process { driver = driver })
+}

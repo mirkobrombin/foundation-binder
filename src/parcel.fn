@@ -1,0 +1,493 @@
+package binder
+
+import std.bytes
+import std.text
+
+fn packChars(first u64, second u64, third u64, fourth u64) u32 {
+    const packed = (first << 24) | (second << 16) | (third << 8) | fourth
+    narrow(packed)
+}
+
+fn narrow(value u64) u32 {
+    match u32.From(value & 4294967295) {
+        Ok(word): word
+        Err(error): 0
+    }
+}
+
+fn typeBinder() u32 {
+    packChars(115, 98, 42, 133)
+}
+
+fn typeHandle() u32 {
+    packChars(115, 104, 42, 133)
+}
+
+fn typeDescriptor() u32 {
+    packChars(102, 100, 42, 133)
+}
+
+fn systemHeader() u32 {
+    packChars(83, 89, 83, 84)
+}
+
+fn strictModeGather() u32 {
+    1073741824
+}
+
+fn vintfStability() u32 {
+    63
+}
+
+fn objectSize() u64 {
+    24
+}
+
+// What a parcel carries at one of its object offsets.
+enum ObjectKind {
+    Local
+    Remote
+    Descriptor
+    Unknown
+}
+
+// A binder object read from a parcel: a binder of this process (by its
+// cookie), a handle to a binder of another process, or a file descriptor.
+struct Object {
+    Kind ObjectKind
+    Handle u32
+    Cookie u64
+    Descriptor i32
+}
+
+// A parcel being written: data and the offsets of the binder objects in it.
+struct Parcel {
+    data block
+    length u64
+    offsets block
+    count u64
+
+    fn grow(&self, size u64) void {
+        if self.length + size <= self.data.size return
+        var room = self.data.size * 2
+        while room < self.length + size {
+            room = room * 2
+        }
+        const larger = newBlock(room)
+        larger.copyFrom(0, self.data, 0, self.length)
+        freeBlock(self.data)
+        self.data = larger
+    }
+
+    fn mark(&self) void {
+        if (self.count + 1) * 8 > self.offsets.size {
+            const larger = newBlock(self.offsets.size * 2)
+            larger.copyFrom(0, self.offsets, 0, self.count * 8)
+            freeBlock(self.offsets)
+            self.offsets = larger
+        }
+        self.offsets.poke64(self.count * 8, self.length)
+        self.count += 1
+    }
+
+    fn Length(self) u64 {
+        self.length
+    }
+
+    fn Word32(&self, value u32) void {
+        self.grow(4)
+        self.data.poke32(self.length, value)
+        self.length += 4
+    }
+
+    fn Int32(&self, value i32) void {
+        match u32.From(i64.From(value) & 4294967295) {
+            Ok(word): self.Word32(word)
+            Err(error): self.Word32(0)
+        }
+    }
+
+    fn Word64(&self, value u64) void {
+        self.grow(8)
+        self.data.poke64(self.length, value)
+        self.length += 8
+    }
+
+    fn Bool(&self, value bool) void {
+        self.Word32(1 if value else 0)
+    }
+
+    fn pad(&self) void {
+        while self.length % 4 != 0 {
+            self.grow(1)
+            self.data.poke8(self.length, 0)
+            self.length += 1
+        }
+    }
+
+    // Writes a string as UTF-16 with its length in code units and a
+    // terminating zero, as Java and AIDL strings travel.
+    fn String16(&self, value String) void {
+        const units = utf16Of(value)
+        const count = units.size / 2
+        self.Word32(narrow(count))
+        self.grow(units.size + 2)
+        self.data.copyFrom(self.length, units, 0, units.size)
+        self.length += units.size
+        self.data.poke16(self.length, 0)
+        self.length += 2
+        freeBlock(units)
+        self.pad()
+    }
+
+    fn NullString16(&self) void {
+        self.Word32(4294967295)
+    }
+
+    // Writes the header a service checks before it reads the arguments of
+    // a call on the interface named `descriptor`.
+    fn InterfaceToken(&self, descriptor String) void {
+        self.Word32(strictModeGather())
+        self.Word32(4294967295)
+        self.Word32(systemHeader())
+        self.String16(descriptor)
+    }
+
+    // Writes a binder of this process; `cookie` names it when calls on it
+    // come back.
+    fn Local(&self, cookie u64) void {
+        self.pad()
+        self.grow(objectSize())
+        self.mark()
+        self.data.poke32(self.length, typeBinder())
+        self.data.poke32(self.length + 4, 256 + 19)
+        self.data.poke64(self.length + 8, cookie)
+        self.data.poke64(self.length + 16, cookie)
+        self.length += objectSize()
+        self.Word32(vintfStability())
+    }
+
+    // Writes a handle to a binder of another process.
+    fn Remote(&self, handle u32) void {
+        self.pad()
+        self.grow(objectSize())
+        self.mark()
+        self.data.poke32(self.length, typeHandle())
+        self.data.poke32(self.length + 4, 0)
+        self.data.poke64(self.length + 8, u64.From(handle))
+        self.data.poke64(self.length + 16, 0)
+        self.length += objectSize()
+        self.Word32(vintfStability())
+    }
+
+    // Writes a file descriptor the receiver gets a copy of.
+    fn FileDescriptor(&self, descriptor i32) void {
+        self.pad()
+        self.grow(objectSize())
+        self.mark()
+        self.data.poke32(self.length, typeDescriptor())
+        self.data.poke32(self.length + 4, 0)
+        match u64.From(i64.From(descriptor) & 4294967295) {
+            Ok(value): self.data.poke64(self.length + 8, value)
+            Err(error): self.data.poke64(self.length + 8, 0)
+        }
+        self.data.poke64(self.length + 16, 0)
+        self.length += objectSize()
+    }
+
+    // Writes the status that starts every AIDL reply: no exception.
+    fn Success(&self) void {
+        self.Word32(0)
+    }
+
+    fn drop(&self) void {
+        freeBlock(self.data)
+        freeBlock(self.offsets)
+    }
+}
+
+fn NewParcel() own Parcel {
+    own Parcel { data = newBlock(256) length = 0 offsets = newBlock(64) count = 0 }
+}
+
+fn narrowUnit(value u64) u16 {
+    match u16.From(value & 65535) {
+        Ok(unit): unit
+        Err(error): 0
+    }
+}
+
+// Decodes the UTF-8 of `value` into UTF-16 code units; a malformed byte
+// becomes U+FFFD.
+fn utf16Of(value String) block {
+    const size = text.ByteLen(value)
+    const units = newBlock(size * 4 + 2)
+    var at u64 = 0
+    var written u64 = 0
+    while at < size {
+        const decoded = decodeAt(value, at, size)
+        at += decoded.length
+        written = putUnits(units, written, decoded.point)
+    }
+    const exact = newBlock(written)
+    exact.copyFrom(0, units, 0, written)
+    freeBlock(units)
+    exact
+}
+
+struct decoded {
+    point u64
+    length u64
+}
+
+fn byteOf(value String, at u64) u64 {
+    match text.ByteAt(value, at) {
+        Ok(byte): byte
+        Err(error): 0
+    }
+}
+
+fn decodeAt(value String, at u64, size u64) decoded {
+    const first = byteOf(value, at)
+    if first < 128 return decoded { point = first length = 1 }
+    var count u64 = 0
+    var point u64 = 0
+    if first >= 192 && first < 224 {
+        count = 1
+        point = first & 31
+    }
+    if first >= 224 && first < 240 {
+        count = 2
+        point = first & 15
+    }
+    if first >= 240 && first < 248 {
+        count = 3
+        point = first & 7
+    }
+    if count == 0 || at + count >= size + 1 return decoded { point = 65533 length = 1 }
+    var index u64 = 1
+    while index <= count {
+        const next = byteOf(value, at + index)
+        if next < 128 || next >= 192 return decoded { point = 65533 length = index }
+        point = (point << 6) | (next & 63)
+        index += 1
+    }
+    decoded { point = point length = count + 1 }
+}
+
+fn putUnits(units block, written u64, point u64) u64 {
+    if point < 65536 {
+        units.poke16(written, narrowUnit(point))
+        return written + 2
+    }
+    const rest = point - 65536
+    units.poke16(written, narrowUnit(55296 + (rest >> 10)))
+    units.poke16(written + 2, narrowUnit(56320 + (rest & 1023)))
+    written + 4
+}
+
+// A parcel received from the driver, read in order. Reading past the end
+// sets `Failed` and returns zeros.
+struct Reader {
+    area block
+    start u64
+    size u64
+    position u64
+    objects u64
+    objectCount u64
+    Failed bool
+
+    fn take(&self, size u64) Result<u64, i32> {
+        if self.position + size > self.size {
+            self.Failed = true
+            return .Err(61)
+        }
+        const at = self.start + self.position
+        self.position += size
+        .Ok(at)
+    }
+
+    fn Remaining(self) u64 {
+        self.size - self.position
+    }
+
+    fn Word32(&self) u32 {
+        match self.take(4) {
+            Ok(at): self.area.peek32(at)
+            Err(error): 0
+        }
+    }
+
+    fn Int32(&self) i32 {
+        const word = self.Word32()
+        if word < 2147483648 {
+            match i32.From(word) {
+                Ok(value): {
+                    return value
+                }
+                Err(error): {
+                    return 0
+                }
+            }
+        }
+        match i32.From(i64.From(word) - 4294967296) {
+            Ok(value): value
+            Err(error): 0
+        }
+    }
+
+    fn Word64(&self) u64 {
+        match self.take(8) {
+            Ok(at): self.area.peek64(at)
+            Err(error): 0
+        }
+    }
+
+    fn Bool(&self) bool {
+        self.Word32() != 0
+    }
+
+    fn align(&self) void {
+        const rest = self.position % 4
+        if rest != 0 {
+            discard self.take(4 - rest)
+        }
+    }
+
+    // Reads a UTF-16 string; a null string reads as empty with `present`
+    // false.
+    fn String16(&self) String {
+        const count = self.Word32()
+        if count == 4294967295 return ""
+        const size = u64.From(count) * 2 + 2
+        const at = self.take(size) else error {
+            return ""
+        }
+        self.align()
+        textOfUnits(self.area, at, u64.From(count))
+    }
+
+    // Checks the header of a call and that it names `descriptor`.
+    fn InterfaceToken(&self, descriptor String) bool {
+        discard self.Word32()
+        discard self.Word32()
+        const header = self.Word32()
+        const name = self.String16()
+        header == systemHeader() && name == descriptor && !self.Failed
+    }
+
+    // Reads the binder object at the current position.
+    fn Object(&self) Object {
+        const at = self.take(objectSize()) else error {
+            return Object { Kind = .Unknown Handle = 0 Cookie = 0 Descriptor = -1 }
+        }
+        const kind = self.area.peek32(at)
+        const value = self.area.peek64(at + 8)
+        const cookie = self.area.peek64(at + 16)
+        if kind == typeBinder() {
+            discard self.Word32()
+            return Object { Kind = .Local Handle = 0 Cookie = cookie Descriptor = -1 }
+        }
+        if kind == typeHandle() {
+            discard self.Word32()
+            return Object { Kind = .Remote Handle = narrow(value) Cookie = 0 Descriptor = -1 }
+        }
+        if kind == typeDescriptor() {
+            return Object {
+                Kind = .Descriptor
+                Handle = 0
+                Cookie = 0
+                Descriptor = descriptorOf(value)
+            }
+        }
+        Object { Kind = .Unknown Handle = 0 Cookie = 0 Descriptor = -1 }
+    }
+
+    // Skips `size` bytes, as for a field this reader does not need.
+    fn Skip(&self, size u64) void {
+        discard self.take(size)
+    }
+
+    // Moves to an absolute position inside the parcel.
+    fn Seek(&self, position u64) void {
+        if position > self.size {
+            self.Failed = true
+            return
+        }
+        self.position = position
+    }
+
+    fn Position(self) u64 {
+        self.position
+    }
+}
+
+fn descriptorOf(value u64) i32 {
+    match i32.From(value & 2147483647) {
+        Ok(descriptor): descriptor
+        Err(error): -1
+    }
+}
+
+fn textOfUnits(area block, at u64, count u64) String {
+    const made = bytes.NewBuilder(count * 3 + 1) else {
+        return ""
+    }
+    var builder = made
+    var index u64 = 0
+    while index < count {
+        var point = u64.From(area.peek16(at + index * 2))
+        index += 1
+        if point >= 55296 && point < 56320 && index < count {
+            const low = u64.From(area.peek16(at + index * 2))
+            if low >= 56320 && low < 57344 {
+                point = 65536 + ((point - 55296) << 10) + (low - 56320)
+                index += 1
+            }
+        }
+        putUtf8(&builder, point)
+    }
+    const finished = builder.Finish() else {
+        return ""
+    }
+    match finished.Text() {
+        Ok(value): value
+        Err(error): ""
+    }
+}
+
+fn putUtf8(&builder bytes.Builder, point u64) void {
+    if point < 128 {
+        discard builder.WriteByte(point)
+        return
+    }
+    if point < 2048 {
+        discard builder.WriteByte(192 | (point >> 6))
+        discard builder.WriteByte(128 | (point & 63))
+        return
+    }
+    if point < 65536 {
+        discard builder.WriteByte(224 | (point >> 12))
+        discard builder.WriteByte(128 | ((point >> 6) & 63))
+        discard builder.WriteByte(128 | (point & 63))
+        return
+    }
+    discard builder.WriteByte(240 | (point >> 18))
+    discard builder.WriteByte(128 | ((point >> 12) & 63))
+    discard builder.WriteByte(128 | ((point >> 6) & 63))
+    discard builder.WriteByte(128 | (point & 63))
+}
+
+// Reads a parcel that lives in a block of this process, as tests and
+// replies built here do.
+fn ReaderOf(parcel Parcel) Reader {
+    Reader {
+        area = parcel.data
+        start = 0
+        size = parcel.length
+        position = 0
+        objects = 0
+        objectCount = parcel.count
+        Failed = false
+    }
+}

@@ -1,0 +1,190 @@
+package binder
+
+import std.text
+
+extern c fn zeroedMemory(count usize, size usize) *void as calloc
+extern c fn releaseMemory(memory *void) void as free
+extern c fn copyMemory(target *void, source *const void, size usize) *void as memcpy
+
+// Memory outside the Foundation heap, addressed by byte offset, for the
+// structures the binder driver reads and writes. Every access is checked
+// against `size`.
+struct block {
+    base *u8
+    size u64
+
+    // Returns the address of `offset`, panicking when `length` bytes from
+    // it leave the block.
+    fn at(self, offset u64, length u64) *u8 {
+        if offset > self.size || length > self.size - offset {
+            panic("block access out of range")
+        }
+        // SAFETY: the range was checked against the block just above.
+        unsafe {
+            return self.base + usize.From(offset)
+        }
+    }
+
+    fn poke8(self, offset u64, value u8) void {
+        const at = self.at(offset, 1)
+        // SAFETY: at checked the byte lies inside the block.
+        unsafe {
+            *at = value
+        }
+    }
+
+    fn poke16(self, offset u64, value u16) void {
+        const at = self.at(offset, 2)
+        // SAFETY: at checked both bytes lie inside the block; x86 and arm64 allow unaligned stores.
+        unsafe {
+            *pointerCast<*u16>(at) = value
+        }
+    }
+
+    fn poke32(self, offset u64, value u32) void {
+        const at = self.at(offset, 4)
+        // SAFETY: at checked the four bytes lie inside the block.
+        unsafe {
+            *pointerCast<*u32>(at) = value
+        }
+    }
+
+    fn poke64(self, offset u64, value u64) void {
+        const at = self.at(offset, 8)
+        // SAFETY: at checked the eight bytes lie inside the block.
+        unsafe {
+            *pointerCast<*u64>(at) = value
+        }
+    }
+
+    fn peek8(self, offset u64) u8 {
+        const at = self.at(offset, 1)
+        // SAFETY: at checked the byte lies inside the block.
+        unsafe {
+            return *at
+        }
+    }
+
+    fn peek16(self, offset u64) u16 {
+        const at = self.at(offset, 2)
+        // SAFETY: at checked both bytes lie inside the block.
+        unsafe {
+            return *pointerCast<*u16>(at)
+        }
+    }
+
+    fn peek32(self, offset u64) u32 {
+        const at = self.at(offset, 4)
+        // SAFETY: at checked the four bytes lie inside the block.
+        unsafe {
+            return *pointerCast<*u32>(at)
+        }
+    }
+
+    fn peek64(self, offset u64) u64 {
+        const at = self.at(offset, 8)
+        // SAFETY: at checked the eight bytes lie inside the block.
+        unsafe {
+            return *pointerCast<*u64>(at)
+        }
+    }
+
+    // Copies `length` bytes from another block.
+    fn copyFrom(self, offset u64, source block, from u64, length u64) void {
+        if length == 0 return
+        const target = self.at(offset, length)
+        const origin = source.at(from, length)
+        // SAFETY: both ranges were checked by at.
+        unsafe {
+            const into = pointerCast<*void>(target)
+            const from = pointerCast<*const void>(origin)
+            discard copyMemory(into, from, usize.From(length))
+        }
+    }
+
+    // Writes the bytes of a text.
+    fn pokeText(self, offset u64, value String) void {
+        const length = u64.From(len(value))
+        var at u64 = 0
+        while at < length {
+            self.poke8(offset + at, textByte(value, at))
+            at += 1
+        }
+    }
+}
+
+// Allocates a zeroed block on the C heap.
+fn newBlock(size u64) block {
+    // SAFETY: calloc returns null or size zeroed bytes; null is refused.
+    unsafe {
+        const memory = pointerCast<*u8>(zeroedMemory(usize.From(size), 1))
+        if isNull(memory) {
+            panic("out of memory")
+        }
+        return block { base = memory size = size }
+    }
+}
+
+fn freeBlock(memory block) void {
+    // SAFETY: the block came from newBlock.
+    unsafe {
+        releaseMemory(pointerCast<*void>(memory.base))
+    }
+}
+
+fn addressPointer(address isize) *u8 {
+    // SAFETY: the slot is allocated and freed here; it reinterprets an integer address.
+    unsafe {
+        const slot = pointerCast<*isize>(zeroedMemory(1, 8))
+        *slot = address
+        const found = *pointerCast<**u8>(slot)
+        releaseMemory(pointerCast<*void>(slot))
+        return found
+    }
+}
+
+fn pointerAt(address u64) *u8 {
+    // SAFETY: the slot is allocated and freed here; it reinterprets an integer address.
+    unsafe {
+        const slot = pointerCast<*u64>(zeroedMemory(1, 8))
+        *slot = address
+        const found = *pointerCast<**u8>(slot)
+        releaseMemory(pointerCast<*void>(slot))
+        return found
+    }
+}
+
+fn pointerAddress(at *u8) u64 {
+    // SAFETY: the slot is allocated and freed here; it reinterprets a pointer as an integer.
+    unsafe {
+        const slot = pointerCast<**u8>(zeroedMemory(1, 8))
+        *slot = at
+        const found = *pointerCast<*u64>(slot)
+        releaseMemory(pointerCast<*void>(slot))
+        return found
+    }
+}
+
+fn errnoOf(result isize) i32 {
+    match i32.From(-result) {
+        Ok(code): code
+        Err(error): 5
+    }
+}
+
+fn textByte(value String, at u64) u8 {
+    const found = text.ByteAt(value, at) else {
+        return 0
+    }
+    match u8.From(found) {
+        Ok(byte): byte
+        Err(error): 0
+    }
+}
+
+fn emptyBlock() block {
+    // SAFETY: a block of size zero is never dereferenced; at refuses every access.
+    unsafe {
+        return block { base = null<*u8>() size = 0 }
+    }
+}
