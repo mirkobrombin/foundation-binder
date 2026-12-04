@@ -129,7 +129,13 @@ struct Incoming {
 // service writes the reply after the status and returns true, or returns
 // false to answer with an error status.
 contract Service {
-    fn Transact(&self, call Incoming, &data Reader, &reply Parcel) bool
+    fn Transact(
+        &self,
+        call Incoming,
+        &data Reader,
+        &reply Parcel,
+        &process Process
+    ) bool
 }
 
 // A reply received for a call this process made. Release it with
@@ -304,14 +310,18 @@ struct Process {
         0
     }
 
+    // Runs the commands the driver returned. They are copied first, so a
+    // service may call other binders before it answers.
     fn handle(&self, received u64, &handler Service) handled {
+        const commands = newBlock(received + 4)
+        commands.copyFrom(0, self.driver.incoming, 0, received)
         var at u64 = 0
         var outcome = handled { kind = .Nothing reply = emptyReply() }
         while at + 4 <= received {
-            const command = self.driver.incoming.peek32(at)
+            const command = commands.peek32(at)
             at += 4
             const size = u64.From((command >> 16) & 16383)
-            const step = self.one(command, at, &handler)
+            const step = self.one(commands, command, at, &handler)
             match step.kind {
                 Nothing: {}
                 Answer: {
@@ -323,37 +333,37 @@ struct Process {
             }
             at += size
         }
+        freeBlock(commands)
         outcome
     }
 
-    fn one(&self, command u32, at u64, &handler Service) handled {
+    fn one(&self, from block, command u32, at u64, &handler Service) handled {
         const nothing = handled { kind = .Nothing reply = emptyReply() }
         if command == returnTransaction() || command == returnTransactionSecure() {
-            self.serveOne(at, &handler)
+            self.serveOne(from, at, &handler)
             return nothing
         }
-        if command == returnReply() return self.replyAt(at)
+        if command == returnReply() return self.replyAt(from, at)
         if isFailure(command) {
             return handled { kind = .Dead reply = emptyReply() }
         }
         if command == returnIncrefs() {
-            self.acknowledge(commandIncrefsDone(), at)
+            self.acknowledge(from, commandIncrefsDone(), at)
             return nothing
         }
         if command == returnAcquire() {
-            self.acknowledge(commandAcquireDone(), at)
+            self.acknowledge(from, commandAcquireDone(), at)
         }
         nothing
     }
 
-    fn acknowledge(&self, command u32, at u64) void {
+    fn acknowledge(&self, from block, command u32, at u64) void {
         self.driver.put32(command)
-        self.driver.put64(self.driver.incoming.peek64(at))
-        self.driver.put64(self.driver.incoming.peek64(at + 8))
+        self.driver.put64(from.peek64(at))
+        self.driver.put64(from.peek64(at + 8))
     }
 
-    fn readerAt(self, at u64) Reader {
-        const incoming = self.driver.incoming
+    fn readerAt(self, incoming block, at u64) Reader {
         const buffer = incoming.peek64(at + 48)
         const base = pointerAddress(self.driver.mapped.base)
         var start u64 = 0
@@ -374,10 +384,9 @@ struct Process {
         }
     }
 
-    fn replyAt(&self, at u64) handled {
-        const incoming = self.driver.incoming
+    fn replyAt(&self, incoming block, at u64) handled {
         const flags = incoming.peek32(at + 20)
-        var reader = self.readerAt(at)
+        var reader = self.readerAt(incoming, at)
         var status i32 = 0
         if (flags & statusCode()) != 0 {
             status = reader.Int32()
@@ -388,8 +397,7 @@ struct Process {
         }
     }
 
-    fn serveOne(&self, at u64, &handler Service) void {
-        const incoming = self.driver.incoming
+    fn serveOne(&self, incoming block, at u64, &handler Service) void {
         const flags = incoming.peek32(at + 20)
         const buffer = incoming.peek64(at + 48)
         const call = Incoming {
@@ -399,7 +407,7 @@ struct Process {
             SenderPid = signedOf(incoming.peek32(at + 24))
             SenderUid = incoming.peek32(at + 28)
         }
-        var data = self.readerAt(at)
+        var data = self.readerAt(incoming, at)
         var reply = NewParcel()
         const answered = self.dispatch(call, &data, &reply, &handler)
         self.keepHeld(data)
@@ -426,7 +434,7 @@ struct Process {
 
     fn dispatch(&self, call Incoming, &data Reader, &reply Parcel, &handler Service) bool {
         if call.Code == PingCall() return true
-        handler.Transact(call, &data, &reply)
+        handler.Transact(call, &data, &reply, &self)
     }
 }
 

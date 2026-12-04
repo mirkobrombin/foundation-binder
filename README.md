@@ -13,7 +13,7 @@ Android's binder IPC for Foundation programs: open `/dev/binder`, register a ser
 
 Parcels follow the kernel binder layout of Android 16 and later: the `SYST` header, UTF-16
 strings and binder objects marked with VINTF stability. Ping calls are answered by the package.
-`Serve` runs on one thread. `ServeFor` serves until a deadline, so a single thread can also send calls of its own between transactions. Descriptors a transaction brings are closed once it has been served; `Reader.ParcelFileDescriptor` returns a duplicate the caller owns.
+`Serve` runs on one thread. `Transact` receives the process, so a service can call other binders before it replies, as some HALs must. `ServeFor` serves until a deadline, so a single thread can also send calls of its own between transactions. Descriptors a transaction brings are closed once it has been served; `Reader.ParcelFileDescriptor` returns a duplicate the caller owns.
 
 ## Use
 
@@ -25,7 +25,13 @@ dependency binder ^0.1.0 registry foundation
 import binder
 
 struct Hello implements binder.Service {
-    fn Transact(&self, call binder.Incoming, &data binder.Reader, &reply binder.Parcel) bool {
+    fn Transact(
+        &self,
+        call binder.Incoming,
+        &data binder.Reader,
+        &reply binder.Parcel,
+        &process binder.Process
+    ) bool {
         if call.Code == binder.InterfaceCall() {
             reply.String16("example.IHello")
             return true
