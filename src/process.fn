@@ -114,6 +114,11 @@ fn ShellCommandCall() u32 {
     packChars(95, 67, 77, 68)
 }
 
+// The code that asks a service to write its state, as `dumpsys` does.
+fn DumpCall() u32 {
+    packChars(95, 68, 77, 80)
+}
+
 // AIDL codes that ask a stable interface for its version and hash.
 fn VersionCall() u32 {
     16777215

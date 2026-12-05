@@ -1,7 +1,7 @@
 format foundation.lock/v1
-root binder 0.1.3
+root binder 0.1.4
 target linux
-package linux 0.2.2 sha256:45c26a5bd9ce0e536c848e3bca060f889c8860f775abb878321ef9964eaf094f registry foundation
+package linux 0.2.3 sha256:ae323bd81ab1fd85622be648391e1d5c337015aefcea26d5fc11347dc3585752 registry foundation
 package texts 0.1.12 sha256:710e8f7967aab038677ca0b43d8e9c177cdc8e8055352593f8875a2b720a1ee4 registry foundation
 edge binder linux
 edge linux texts

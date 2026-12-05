@@ -749,6 +749,20 @@ fn ShellCommandParcel(input i32, output i32, error i32, words [String]) own Parc
     parcel
 }
 
+// Builds a dump call: the descriptor the service writes its state to,
+// then the arguments `dumpsys` would pass it.
+fn DumpParcel(output i32, words [String]) own Parcel {
+    var parcel = NewParcel()
+    parcel.FileDescriptor(output)
+    parcel.Int32(i32Count(len(words)))
+    var index usize = 0
+    while index < len(words) {
+        parcel.String16(words[index])
+        index += 1
+    }
+    parcel
+}
+
 fn i32Count(count usize) i32 {
     match i32.From(count) {
         Ok(found): found

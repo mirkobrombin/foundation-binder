@@ -197,6 +197,17 @@ test "a shell command call carries three descriptors, its words and two null bin
     expect(ShellCommandCall() == 1598246212)
 }
 
+test "a dump call carries the descriptor to write to and its arguments" {
+    const parcel = DumpParcel(1, ["--all", "input"])
+    var reader = ReaderOf(parcel)
+    reader.Skip(24)
+    expect(reader.Int32() == 2)
+    expect(reader.String16() == "--all")
+    expect(reader.String16() == "input")
+    expect(reader.Remaining() == 0)
+    expect(DumpCall() == 1598311760)
+}
+
 test "a bundle carries its length after the magic and each parcelable value its own length" {
     var parcel = NewParcel()
     const bundle = parcel.BeginBundle(1)
