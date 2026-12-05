@@ -384,6 +384,7 @@ struct Process {
         }
         Reader {
             area = self.driver.mapped
+            offsets = self.driver.mapped
             start = start
             size = incoming.peek64(at + 32)
             position = 0
@@ -463,6 +464,7 @@ fn emptyReply() Reply {
     Reply {
         Data = Reader {
             area = emptyBlock()
+            offsets = emptyBlock()
             start = 0
             size = 0
             position = 0

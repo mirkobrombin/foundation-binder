@@ -417,6 +417,7 @@ struct Reader {
     start u64
     size u64
     position u64
+    offsets block
     objects u64
     objectCount u64
     owned bool
@@ -560,7 +561,7 @@ struct Reader {
         if !self.owned return
         var index u64 = 0
         while index < self.objectCount {
-            const offset = self.area.peek64(self.objects + index * 8)
+            const offset = self.offsets.peek64(self.objects + index * 8)
             index += 1
             if offset + objectSize() > self.size continue
             const at = self.start + offset
@@ -631,6 +632,22 @@ struct Reader {
     }
 
     // Moves to an absolute position inside the parcel.
+    fn ObjectCount(self) u64 {
+        self.objectCount
+    }
+
+    fn ObjectAt(&self, index u64) Object {
+        const unknown = Object { Kind = .Unknown Handle = 0 Cookie = 0 Descriptor = -1 }
+        if index >= self.objectCount return unknown
+        const offset = self.offsets.peek64(self.objects + index * 8)
+        if offset + objectSize() > self.size return unknown
+        const position = self.position
+        self.position = offset
+        const found = self.Object()
+        self.position = position
+        found
+    }
+
     fn Seek(&self, position u64) void {
         if position > self.size {
             self.Failed = true
@@ -708,6 +725,7 @@ fn ReaderOf(parcel Parcel) Reader {
         start = 0
         size = parcel.length
         position = 0
+        offsets = parcel.offsets
         objects = 0
         objectCount = parcel.count
         owned = false

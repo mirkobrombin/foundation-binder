@@ -229,3 +229,22 @@ test "a bundle carries its length after the magic and each parcelable value its 
     expect(reader.Int32() == -1)
     expect(reader.Remaining() == 0)
 }
+
+test "a reader finds a binder object by its index without moving" {
+    var parcel = NewParcel()
+    parcel.Word32(7)
+    parcel.String16("info")
+    parcel.Remote(12)
+    parcel.Remote(5)
+    var reader = ReaderOf(parcel)
+    expect(reader.ObjectCount() == 2)
+    expect(reader.ObjectAt(0).Handle == 12)
+    expect(reader.ObjectAt(1).Handle == 5)
+    expect(reader.Word32() == 7)
+    match reader.ObjectAt(2).Kind {
+        Unknown: {}
+        Local: panic("no third object")
+        Remote: panic("no third object")
+        Descriptor: panic("no third object")
+    }
+}
